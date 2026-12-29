@@ -1,61 +1,107 @@
 # md-link-check
 
-[![test](https://github.com/LceAn/md-link-check/actions/workflows/test.yml/badge.svg)](https://github.com/LceAn/md-link-check/actions/workflows/test.yml)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+> Zero-dependency Markdown link checker for CI.
 
-只用 Python 标准库扫描 Markdown 文件里的 HTTP(S) 链接，报告失效链接。零依赖，方便直接丢进 CI。
+[![CI](https://github.com/LceAn/md-link-check/actions/workflows/test.yml/badge.svg)](https://github.com/LceAn/md-link-check/actions/workflows/test.yml)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776ab.svg)](#quick-start)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## 安装
+English · [简体中文](README.zh-CN.md)
+
+`md-link-check` scans Markdown files for broken `HTTP(S)` links. It is a single Python module that uses only the standard library, so it installs without pulling in any dependencies and can be dropped into a CI pipeline, a pre-commit hook, or a local shell. Every broken link is reported with the file it appears in, and the exit code tells you whether the run passed or failed.
+
+## Features
+
+- Extracts inline links (`[text](https://...)`) from Markdown and ignores relative links and bare URLs.
+- Strips trailing punctuation (`.,;:!?` and their full-width counterparts) from extracted URLs.
+- Deduplicates URLs across all input files, so each unique URL is requested once.
+- Sends a `HEAD` request first and falls back to `GET` when a server answers `405` or `501`.
+- Optional thread pool for parallel checks via `--workers`.
+- Reads from files or from standard input (`-`).
+- Reports each broken occurrence as `BROKEN <file>: <url> -> <status> <reason>` on stderr.
+- Exits with `0` when every link is reachable and `1` when at least one link is broken.
+
+## Quick Start
+
+Python 3.10 or newer is required. There are no runtime dependencies.
+
+Install from PyPI:
 
 ```bash
 pip install md-link-check
+md-link-check README.md docs/*.md
 ```
 
-也可以直接用源码，不需要安装依赖：
+Or run directly from a source checkout:
 
 ```bash
+git clone https://github.com/LceAn/md-link-check.git
+cd md-link-check
 python md_link_check.py README.md
 python md_link_check.py --skip-local --workers 8 docs/*.md
 cat README.md | python md_link_check.py -
 ```
 
-## 参数
+## Usage
 
-| 参数 | 说明 | 默认值 |
+```text
+python md_link_check.py [options] paths [paths ...]
+```
+
+| Argument | Description | Default |
 | --- | --- | --- |
-| `--skip-local` | 跳过 localhost / 127.0.0.1 链接 | 关闭 |
-| `--timeout` | 单个请求的超时秒数 | `8.0` |
-| `--user-agent` | 请求使用的 User-Agent | `md-link-check/0.1` |
-| `--workers` | 并发请求数 | `1` |
+| `paths` | One or more Markdown files to scan; use `-` to read from stdin | required |
+| `--skip-local` | Skip links containing `localhost` or `127.0.0.1` | off |
+| `--timeout` | Per-request timeout in seconds | `8.0` |
+| `--user-agent` | `User-Agent` header sent with requests | `md-link-check/0.1` |
+| `--workers` | Number of parallel requests; must be at least `1` | `1` |
 
-同一 URL 在多个文件出现时全局只查一次；`--workers` 大于 1 时用线程池并发请求。
+A link counts as broken when the response status is `400` or higher, or when the request fails at the network level (reported with status `0`). With `--workers 1` requests run serially; with a higher value a thread pool is used.
 
-部分站点拒绝 `HEAD` 请求（返回 405/501），工具会自动回退到 `GET` 再判断。
-
-退出码：全部链接正常返回 `0`，发现失效链接返回 `1`。
-
-## CI 示例
+### CI example
 
 ```yaml
 - name: Check links
   run: python md_link_check.py --skip-local --workers 8 docs/*.md
 ```
 
-## 测试
+## Project Structure
 
-```bash
-python -m unittest discover -s tests -v
+```text
+md-link-check/
+├── md_link_check.py            # CLI and importable helpers
+├── pyproject.toml              # package metadata, console script, Python >= 3.10
+├── Makefile                    # test, build, clean
+├── tests/
+│   └── test_md_link_check.py   # offline unit tests
+├── .github/workflows/test.yml  # CI: unit tests and CLI smoke test
+├── CONTRIBUTING.md
+├── LICENSE
+└── README.md / README.zh-CN.md
 ```
 
-## 开发
+The module exposes `extract_links`, `check_url`, `collect_links`, `scan` and `main` for reuse as a library.
+
+## Development
 
 ```bash
+git clone https://github.com/LceAn/md-link-check.git
+cd md-link-check
 make test
 ```
 
-见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+| Command | Purpose |
+| --- | --- |
+| `make test` | Run `python -m unittest discover -s tests -v` |
+| `make build` | Build sdist and wheel with `python -m build` (install `pip install -e ".[dev]"` first) |
+| `make clean` | Remove `build`, `dist` and `*.egg-info` |
 
-## 许可证
+Tests are offline: network calls are replaced with `unittest.mock`, so no external site is contacted. CI runs the same test command on Python 3.10, 3.11, 3.12 and 3.13, then runs `python md_link_check.py --help` as a smoke test.
 
-[MIT](LICENSE)
+## Documentation
+
+- [CONTRIBUTING.md](CONTRIBUTING.md) — development setup and pull request guidelines (in Chinese)
+
+## License
+
+MIT — see [LICENSE](LICENSE).
