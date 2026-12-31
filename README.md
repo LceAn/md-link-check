@@ -10,9 +10,15 @@ English · [简体中文](README.zh-CN.md)
 
 `md-link-check` scans Markdown files for broken `HTTP(S)` links. It is a single Python module that uses only the standard library, so it installs without pulling in any dependencies and can be dropped into a CI pipeline, a pre-commit hook, or a local shell. Every broken link is reported with the file it appears in, and the exit code tells you whether the run passed or failed.
 
+## Offline documentation checks
+
+Run `python md_link_check.py --offline --root . README.md README.zh-CN.md` before committing. Pass a directory to include nested Markdown files. Add `--format json` for a list of problems with `file`, `line`, `url` and `reason`. Exit codes are 0 for clean, 1 for broken links and 2 for input errors.
+
+This mode makes no network requests. Relative links resolve from the document. Leading slashes and standard input resolve from the project root. Targets outside the root are reported. Local images, escaped filenames, fragments on ATX headings (`# Heading`), and duplicate heading suffixes are supported. Fenced examples and single-line code spans are skipped. Reference-style links, HTML anchors, Setext headings and custom slug plugins are outside this lightweight parser.
+
 ## Features
 
-- Extracts inline links (`[text](https://...)`) from Markdown and ignores relative links and bare URLs.
+- Extracts inline links (`[text](https://...)`) from Markdown and checks HTTP(S) destinations by default.
 - Strips trailing punctuation (`.,;:!?` and their full-width counterparts) from extracted URLs.
 - Deduplicates URLs across all input files, so each unique URL is requested once.
 - Sends a `HEAD` request first and falls back to `GET` when a server answers `405` or `501`.
