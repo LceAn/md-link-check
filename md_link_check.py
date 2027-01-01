@@ -21,6 +21,10 @@ DESTINATION = re.compile(
     r'\]\(\s*(?:<([^>]+)>|((?:\\.|[^()\\\s]|\([^()\s]*\))+))'
     r'''(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)'''
 )
+REFERENCE = re.compile(
+    r"^ {0,3}\[[^\[\]]+\]:\s*(?:<([^>]+)>|(\S+?))"
+    r'''(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$'''
+)
 TRAILING_PUNCTUATION = ".,;:!?。，；：！？、"
 
 
@@ -37,12 +41,24 @@ def _lines(text: str):
             yield number, line
 
 
-def _destinations(text: str):
+def _locations(text: str, *, definitions=False):
+    """One-based line/column and original destination spelling (including escapes)."""
     for number, line in _lines(text):
-        visible = INLINE.sub(" ", line)
-        for match in DESTINATION.finditer(visible):
-            if "[" in visible[:match.start()]:
-                yield number, re.sub(r"\\([()])", r"\1", match[1] or match[2])
+        visible = INLINE.sub(lambda m: " " * len(m[0]), line)
+        if definitions and (definition := REFERENCE.match(visible)):
+            group = 1 if definition[1] else 2
+            yield number, definition.start(group) + 1, definition[group]
+            continue
+        first = visible.find("[")
+        if first >= 0:
+            for match in DESTINATION.finditer(visible, first + 1):
+                group = 1 if match[1] else 2
+                yield number, match.start(group) + 1, match[group]
+
+
+def _destinations(text: str, *, definitions=False):
+    for number, _, raw in _locations(text, definitions=definitions):
+        yield number, re.sub(r"\\([()])", r"\1", raw)
 
 
 def extract_links(text: str) -> list[str]:
@@ -103,7 +119,7 @@ def check_local(paths: list[Path], root: Path) -> list[dict]:
         text = sys.stdin.read() if stdin else source.read_text(encoding="utf-8-sig", errors="replace")
         if source not in headings:
             headings[source] = _headings(text)
-        for line, raw in _destinations(text):
+        for line, raw in _destinations(text, definitions=True):
             reason = ""
             try:
                 link = urlsplit(raw)
@@ -136,7 +152,7 @@ def _request(url: str, method: str, timeout: float, user_agent: str):
         return response.status
 
 
-def check_url(url: str, timeout: float = 8.0, user_agent: str = "md-link-check/0.1") -> tuple[int, str]:
+def check_url(url: str, timeout: float = 8.0, user_agent: str = "md-link-check/0.3") -> tuple[int, str]:
     """Return (status, note). Falls back to GET when a server rejects HEAD."""
     for method in ("HEAD", "GET"):
         try:
@@ -166,7 +182,7 @@ def collect_links(paths: list[Path], skip_local: bool = False) -> dict[str, list
 
 
 def scan(paths: list[Path], skip_local: bool = False, timeout: float = 8.0,
-         user_agent: str = "md-link-check/0.1", workers: int = 1) -> int:
+         user_agent: str = "md-link-check/0.3", workers: int = 1) -> int:
     locations = collect_links(paths, skip_local)
     broken = 0
 
@@ -201,17 +217,43 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("paths", nargs="+", type=Path, help="Markdown files to scan; use - for stdin")
     parser.add_argument("--skip-local", action="store_true", help="skip localhost and 127.0.0.1 links")
     parser.add_argument("--timeout", type=float, default=8.0, help="per-request timeout in seconds")
-    parser.add_argument("--user-agent", default="md-link-check/0.1", help="User-Agent header for requests")
+    parser.add_argument("--user-agent", default="md-link-check/0.3", help="User-Agent header for requests")
     parser.add_argument("--workers", type=int, default=1, help="parallel requests; 1 keeps serial behaviour")
     parser.add_argument("--offline", action="store_true", help="only check local files and Markdown headings")
     parser.add_argument("--root", type=Path, help="offline project root (default: working directory)")
     parser.add_argument("--format", choices=("text", "json"), help="offline diagnostics (default: text)")
+    parser.add_argument("--backlinks", metavar="PAGE", help="show local links to PAGE under one offline directory")
+    parser.add_argument("--move-to", metavar="NEW", help="preview path changes for a move, never edit files")
+    parser.add_argument("--offset", type=int, help="skip this many results in a backlinks or move report")
+    parser.add_argument("--limit", type=int, help="limit a backlinks or move report to 1-50 results (default: 20)")
     args = parser.parse_args(argv)
     if args.workers < 1:
         parser.error("--workers must be at least 1")
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("--timeout must be finite and positive")
     try:
+        if args.backlinks is not None:
+            if not args.offline or len(args.paths) != 1 or args.root or not args.paths[0].is_dir():
+                parser.error("--backlinks needs --offline and one directory as the root (omit --root)")
+            try:
+                from md_doc_index import DocumentIndex
+            except ModuleNotFoundError:
+                parser.error("copy md_doc_index.py alongside this script for --backlinks")
+            index = DocumentIndex(args.paths[0])
+            page = {k: v for k, v in vars(args).items() if k in ("limit", "offset") and v is not None}
+            result = (index.move(args.backlinks, args.move_to, **page) if args.move_to is not None
+                      else index.backlinks(args.backlinks, **page))
+            if args.format == "json":
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+            else:
+                for hit in result["items"]:
+                    replacement = " -> " + hit["pathOnly"] if "pathOnly" in hit else ""
+                    print(f"{hit['file']}:{hit['line']}:{hit['column']}{replacement}")
+                suffix = f"; continue with --offset {result['next']}" if result["next"] is not None else ""
+                print(f"{result['total']} matches{suffix}")
+            return 0
+        if any(value is not None for value in (args.move_to, args.offset, args.limit)):
+            parser.error("--move-to, --limit and --offset require --backlinks")
         if args.offline:
             failures = check_local(args.paths, args.root or Path.cwd())
             if args.format == "json":

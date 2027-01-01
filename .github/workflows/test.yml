@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   unittest:
     runs-on: ubuntu-latest
@@ -20,3 +23,21 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Smoke test CLI
         run: python md_link_check.py --help
+      - name: Check local documentation
+        run: python md_link_check.py --offline --root . README.md README.zh-CN.md AGENTS.md CONTRIBUTING.md CHANGELOG.md
+
+  optional-mcp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build a wheel and exercise stdio
+        run: |
+          python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/wheels" .
+          python -m pip install "$RUNNER_TEMP"/wheels/*.whl 'mcp>=1.30,<2'
+          python -m unittest discover -s tests -p test_doc_service.py -v
+          cd "$RUNNER_TEMP"
+          md-link-check --offline "$GITHUB_WORKSPACE" --backlinks README.md --format json
+          md-link-check-mcp --help

@@ -8,13 +8,33 @@
 
 English · [简体中文](README.zh-CN.md)
 
-`md-link-check` scans Markdown files for broken `HTTP(S)` links. It is a single Python module that uses only the standard library, so it installs without pulling in any dependencies and can be dropped into a CI pipeline, a pre-commit hook, or a local shell. Every broken link is reported with the file it appears in, and the exit code tells you whether the run passed or failed.
+`md-link-check` checks HTTP links in CI and local documents, images and headings offline. Before reorganizing a repository, find pages pointing to a file and preview which paths a move will break. The core CLI only uses the Python standard library.
 
 ## Offline documentation checks
 
 Run `python md_link_check.py --offline --root . README.md README.zh-CN.md` before committing. Pass a directory to include nested Markdown files. Add `--format json` for a list of problems with `file`, `line`, `url` and `reason`. Exit codes are 0 for clean, 1 for broken links and 2 for input errors.
 
-This mode makes no network requests. Relative links resolve from the document. Leading slashes and standard input resolve from the project root. Targets outside the root are reported. Local images, escaped filenames, fragments on ATX headings (`# Heading`), and duplicate heading suffixes are supported. Fenced examples and single-line code spans are skipped. Reference-style links, HTML anchors, Setext headings and custom slug plugins are outside this lightweight parser.
+This mode makes no network requests. Relative links resolve from the document. Leading slashes and standard input resolve from the project root. Targets outside the root are reported. Local images, escaped filenames, fragments on ATX headings (`# Heading`), and duplicate heading suffixes are supported. Fenced examples and single-line code spans are skipped. Each single-line link definition is checked once at its definition. Multiline definitions, HTML anchors, Setext headings and custom slug plugins are outside this lightweight parser.
+
+## Before a page move
+
+```bash
+python md_link_check.py --offline . --backlinks README.md
+python md_link_check.py --offline . --backlinks README.md --move-to docs/overview.md --format json
+```
+
+Use one directory as the root. The first command finds explicit references to the page. The second also considers links from the page to other files. Both commands are read-only and exit with 0 on success. Each move hit gives the original file, one-based line and column, original path `length` and proposed `pathOnly`. Count Unicode code points. Retain queries, fragments and titles. Process edits on a line right to left. Use `--limit` (1 to 50, default 20) and pass `next` to `--offset` to continue.
+
+## Optional local MCP
+
+```bash
+python -m pip install ".[mcp]"
+md-link-check-mcp .
+```
+
+Configure the client to launch `md-link-check-mcp` over stdio with one absolute project directory as its argument. Read `docs://workspace/summary` for counts. Use `docs_search` for names and heading slugs, `docs_check` for diagnostics, `docs_backlinks` for references and `docs_move_preview` for a proposed destination. Restart after edits. The client can see relative paths and sample heading slugs. Choose a trusted, stable local copy you are willing to share with it.
+
+Move previews cover resolved paths, including those with broken fragments. Check unresolved links separately. The index uses exact case. It excludes dot names, nonportable names, symlinks, junctions and common dependency or build folders. Select a smaller scope if the tree exceeds 40,000 entries, 2,000 Markdown files, 2 MiB per document, 24 MiB of Markdown, 32,768 characters per line or 100,000 links.
 
 ## Features
 
@@ -31,11 +51,11 @@ This mode makes no network requests. Relative links resolve from the document. L
 
 Python 3.10 or newer is required. There are no runtime dependencies.
 
-Install from PyPI:
+Install from a source checkout:
 
 ```bash
-pip install md-link-check
-md-link-check README.md docs/*.md
+python -m pip install .
+md-link-check --offline .
 ```
 
 Or run directly from a source checkout:
@@ -44,7 +64,7 @@ Or run directly from a source checkout:
 git clone https://github.com/LceAn/md-link-check.git
 cd md-link-check
 python md_link_check.py README.md
-python md_link_check.py --skip-local --workers 8 docs/*.md
+python md_link_check.py --skip-local --workers 8 README.md README.zh-CN.md
 cat README.md | python md_link_check.py -
 ```
 
@@ -57,9 +77,9 @@ python md_link_check.py [options] paths [paths ...]
 | Argument | Description | Default |
 | --- | --- | --- |
 | `paths` | One or more Markdown files to scan; use `-` to read from stdin | required |
-| `--skip-local` | Skip links containing `localhost` or `127.0.0.1` | off |
+| `--skip-local` | Skip localhost and loopback IP hosts | off |
 | `--timeout` | Per-request timeout in seconds | `8.0` |
-| `--user-agent` | `User-Agent` header sent with requests | `md-link-check/0.1` |
+| `--user-agent` | `User-Agent` header sent with requests | `md-link-check/0.3` |
 | `--workers` | Number of parallel requests; must be at least `1` | `1` |
 
 A link counts as broken when the response status is `400` or higher, or when the request fails at the network level (reported with status `0`). With `--workers 1` requests run serially; with a higher value a thread pool is used.
@@ -68,7 +88,7 @@ A link counts as broken when the response status is `400` or higher, or when the
 
 ```yaml
 - name: Check links
-  run: python md_link_check.py --skip-local --workers 8 docs/*.md
+  run: python md_link_check.py --skip-local --workers 8 README.md README.zh-CN.md
 ```
 
 ## Project Structure
@@ -76,6 +96,8 @@ A link counts as broken when the response status is `400` or higher, or when the
 ```text
 md-link-check/
 ├── md_link_check.py            # CLI and importable helpers
+├── md_doc_index.py             # snapshot and move reports
+├── md_link_mcp.py              # optional stdio server
 ├── pyproject.toml              # package metadata, console script, Python >= 3.10
 ├── Makefile                    # test, build, clean
 ├── tests/
@@ -105,6 +127,8 @@ make test
 Tests are offline: network calls are replaced with `unittest.mock`, so no external site is contacted. CI runs the same test command on Python 3.10, 3.11, 3.12 and 3.13, then runs `python md_link_check.py --help` as a smoke test.
 
 ## Documentation
+
+[Agent and contributor guide](AGENTS.md) · [Changelog](CHANGELOG.md)
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development setup and pull request guidelines (in Chinese)
 

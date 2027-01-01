@@ -4,7 +4,7 @@
 
 ## 开发环境
 
-只需要 Python 3.10+，项目本身零依赖。
+基本命令只需要 Python 3.10+。修改可选 MCP 时，在独立虚拟环境执行 `python -m pip install -e ".[mcp]"`，再跑测试。详见 [AGENTS.md](AGENTS.md)。
 
 ```bash
 git clone https://github.com/LceAn/md-link-check.git
